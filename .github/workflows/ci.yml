@@ -1,0 +1,38 @@
+# CI for ledvar-snapshot-hash. Deliberately minimal on third-party actions: only the official
+# `actions/checkout` runs with repo credentials; the toolchain comes from rustup and
+# cargo-audit is installed with `cargo install`.
+name: CI
+
+on:
+  # PR-gated: work lands on `develop` and reaches `main` through a pull request, which runs this gate
+  # on the merge result. No push trigger, so the gate never runs twice for the same change.
+  pull_request:
+  workflow_call: # a future release/publish workflow can reuse this exact gate before it publishes on a tag.
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install toolchain
+        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+      - name: Format
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Test
+        run: cargo test
+
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+      - name: Audit
+        run: cargo audit

@@ -1,0 +1,14 @@
+Ledvar
+Copyright 2026 Maykon Luiz Matos Araújo
+
+This product includes the Ledvar ecosystem snapshot-hash conventions, a
+component of the Ledvar protocol ecosystem (https://ledvar.org).
+
+Licensed under the Apache License, Version 2.0. You may obtain a copy of the
+License in the LICENSE file distributed with this work or at
+http://www.apache.org/licenses/LICENSE-2.0
+
+"Ledvar" is a trademark of Maykon Luiz Matos Araújo. The Apache License 2.0
+does not grant trademark rights (see its Section 6); use of the name is
+described in the TRADEMARKS.md file of the Ledvar protocol repository
+(https://github.com/ledvar/ledvar).

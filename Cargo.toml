@@ -1,0 +1,17 @@
+[package]
+name = "ledvar-snapshot-hash"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+description = "Ecosystem-level snapshot hashing over the Ledvar protocol: record_hash (dedup key and fingerprint seal) and snapshot_hash (drift). Not part of the protocol."
+license = "Apache-2.0"
+repository = "https://github.com/ledvar/ledvar-snapshot-hash"
+homepage = "https://ledvar.org"
+readme = "README.md"
+categories = ["data-structures", "encoding"]
+keywords = ["ledvar", "hashing", "drift", "dedup", "content-addressed"]
+
+[dependencies]
+# The frozen protocol reference implementation — per-node identity_key/content_hash and validation.
+ledvar-core = "0.1"
+sha2 = "0.11"
