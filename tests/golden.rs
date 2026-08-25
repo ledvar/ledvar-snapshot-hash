@@ -167,3 +167,79 @@ fn ill_formed_snapshots_are_refused() {
     bad_version.protocol_version = "9.0.0".into();
     assert!(record_hash(&bad_version).is_err());
 }
+
+/// Snapshot **metadata** must not reach either hash. This is the invariant the whole storage model
+/// rests on: `record_hash` is the write-on-change dedup key, so if `timestamp` participated, every
+/// collection cycle would produce a "new" record and the ledger would grow forever while nothing
+/// actually changed — a failure that looks like normal operation, which is why it is pinned here.
+///
+/// `fingerprint` is excluded for a second reason: the collector stamps the record_hash *into* it, so a
+/// hash that covered it could never be computed.
+#[test]
+fn snapshot_metadata_does_not_reach_either_hash() {
+    let base = worked_example();
+    let record = record_hash(&base).unwrap();
+    let snapshot = snapshot_hash(&base).unwrap();
+
+    // One helper, called once per field: change exactly that field and prove neither hash moved.
+    let unchanged = |what: &str, mutate: &dyn Fn(&mut Snapshot)| {
+        let mut v = worked_example();
+        mutate(&mut v);
+        assert_eq!(
+            record_hash(&v).unwrap(),
+            record,
+            "changing {what} moved the record_hash — write-on-change dedup would break"
+        );
+        assert_eq!(
+            snapshot_hash(&v).unwrap(),
+            snapshot,
+            "changing {what} moved the snapshot_hash — it would read as drift"
+        );
+    };
+
+    unchanged("timestamp", &|s| s.timestamp = 1_999_999_999);
+    unchanged("timestamp back to the epoch", &|s| s.timestamp = 0);
+    unchanged("origin_id", &|s| s.origin_id = "another-host".into());
+    unchanged("provider_name", &|s| s.provider_name = "sysctl".into());
+    unchanged("parent_origin_id", &|s| {
+        s.parent_origin_id = Some("cluster-a".into())
+    });
+    unchanged("fingerprint", &|s| s.fingerprint = Some("0".repeat(64)));
+    unchanged("snapshot-level labels", &|s| {
+        s.labels.insert("env".to_string(), "prod".to_string());
+    });
+}
+
+/// The other half of the same contract: a change to what was actually *observed* must move both
+/// hashes. Without this, the test above could be satisfied by a hash that ignores everything.
+#[test]
+fn a_content_change_moves_both_hashes() {
+    let base = worked_example();
+    let mut changed = worked_example();
+    changed.tree[0]
+        .content
+        .insert("mode".to_string(), BTreeSet::from(["0777".to_string()]));
+
+    assert_ne!(record_hash(&changed).unwrap(), record_hash(&base).unwrap());
+    assert_ne!(snapshot_hash(&changed).unwrap(), snapshot_hash(&base).unwrap());
+}
+
+/// A node appearing or disappearing is drift, so it must move both hashes — the case a per-node-only
+/// hash would miss if the set layout were ever weakened.
+#[test]
+fn adding_or_removing_a_node_moves_both_hashes() {
+    let base = worked_example();
+    let (r, s) = (record_hash(&base).unwrap(), snapshot_hash(&base).unwrap());
+
+    let mut grown = worked_example();
+    grown
+        .tree
+        .push(node(&["files", "etc", "new.conf"], &[("mode", &["0644"])]));
+    assert_ne!(record_hash(&grown).unwrap(), r, "a new node is drift");
+    assert_ne!(snapshot_hash(&grown).unwrap(), s, "a new node is drift");
+
+    let mut shrunk = worked_example();
+    shrunk.tree.pop();
+    assert_ne!(record_hash(&shrunk).unwrap(), r, "a removed node is drift");
+    assert_ne!(snapshot_hash(&shrunk).unwrap(), s, "a removed node is drift");
+}
