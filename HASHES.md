@@ -1,99 +1,99 @@
-# Convenção de hashes do ecossistema Ledvar
+# The Ledvar ecosystem hash convention
 
-- **Status:** CONGELADA (v1). Qualquer mudança nesta receita muda hashes = quebra dedup e
-  correntes existentes; só com migração coordenada.
-- **Escopo:** esta é uma convenção do **ECOSSISTEMA**, não do protocolo Ledvar. O protocolo
-  (repo `ledvar`, SPEC congelada) define apenas os hashes **por nó**; outra implementação do
-  protocolo pode não ter nada disto e continua conforme. (Decisão registrada: DUVIDAS #1.)
-- **Implementação de referência:** o crate `ledvar-snapshot-hash` deste repositório. Os vetores
-  golden estão em `tests/golden.rs` — **qualquer** implementação, em
-  qualquer linguagem, deve reproduzi-los byte a byte.
+- **Status:** FROZEN (v1). Any change to this recipe changes hashes — which breaks dedup and existing
+  chains; only with a coordinated migration.
+- **Scope:** this is an **ECOSYSTEM** convention, not part of the Ledvar protocol. The protocol (repo
+  `ledvar`, frozen SPEC) defines only the **per-node** hashes; another implementation of the protocol
+  may have none of this and still conform.
+- **Reference implementation:** the `ledvar-snapshot-hash` crate in this repository. The golden vectors
+  live in `tests/golden.rs` — **any** implementation, in any language, must reproduce them byte for
+  byte.
 
 ---
 
-## 1. Os dois hashes, as duas perguntas
+## 1. The two hashes, the two questions
 
-| Hash | Cobre | Responde | Usado para |
+| Hash | Covers | Answers | Used for |
 |---|---|---|---|
-| `snapshot_hash` | só o `content` de cada nó | "a **máquina** mudou?" | timeline de DRIFT |
-| `record_hash` | o fato completo (identidade + content + labels + refs) | "o **registro** mudou?" | chave do DEDUP; o lacre que o collector escreve no `fingerprint` do snapshot |
+| `snapshot_hash` | each node's `content` only | "did the **machine** change?" | the DRIFT timeline |
+| `record_hash` | the complete fact (identity + content + labels + refs) | "did the **record** change?" | the DEDUP key; the seal the collector writes into the snapshot's `fingerprint` |
 
-Metadata do snapshot (`timestamp`, `origin_id`, `provider_name`, `fingerprint`,
-`parent_origin_id`, `labels` do snapshot) **NÃO participa de nenhum dos dois** — senão toda
-coleta viraria linha nova e o write-on-change morreria.
+Snapshot metadata (`timestamp`, `origin_id`, `provider_name`, `fingerprint`, `parent_origin_id`, the
+snapshot's own `labels`) participates in **neither** — otherwise every collection would become a new
+row and write-on-change would die.
 
-## 2. Regras de serialização (idênticas à SPEC §6.1 do protocolo)
+## 2. Serialization rules (identical to the protocol's [`SPEC.md`](https://github.com/ledvar/ledvar) §6.1)
 
-Toda forma canônica abaixo usa **as mesmas regras** da forma canônica do protocolo:
+Every canonical form below uses **the same rules** as the protocol's canonical form:
 
-- bytes **UTF-8**;
-- ordenação por **code point** (= ordem de bytes UTF-8; **não** UTF-16);
-- escaping **mínimo** RFC 8259: só `"`, `\` e controles U+0000..U+001F; `\uXXXX` com hex
-  **minúsculo**; todo o resto (acentos, astrais, PUA) passa **verbatim**;
-- **NENHUMA normalização Unicode** (sem NFC/NFD/NFKC/NFKD) — a string entra byte a byte como
-  observada;
-- sem whitespace.
+- **UTF-8** bytes;
+- ordering by **code point** (= UTF-8 byte order; **not** UTF-16);
+- **minimal** RFC 8259 escaping: only `"`, `\` and the controls U+0000..U+001F; `\uXXXX` with
+  **lowercase** hex; everything else (accents, astral planes, PUA) passes through **verbatim**;
+- **NO Unicode normalization** (no NFC/NFD/NFKC/NFKD) — the string goes in byte for byte as observed;
+- no whitespace.
 
-## 3. Formas canônicas dos campos não-protocolares
+## 3. Canonical forms of the non-protocol fields
 
-**`canonical(labels)`** — objeto JSON, chaves ordenadas por code point:
-
-```
-{}                                              (labels vazio)
-{"description":"credenciais do backup"}
-{"controle":"ab","ﬀ":"latin","😀":"astral"}   (ordem: controle < U+FB00 < U+1F600)
-```
-
-**`canonical(refs)`** — array JSON de objetos `{"relation":…,"target":…}` (chaves nessa ordem),
-tratado como **CONJUNTO**: ordenado por `(relation, target)` e **dedupado** (declaração de
-dependência é conjunto, não sequência):
+**`canonical(labels)`** — a JSON object, keys ordered by code point:
 
 ```
-[]                                              (refs vazio)
+{}                                              (empty labels)
+{"description":"backup credentials"}
+{"control":"a\u0001b","ﬀ":"latin","😀":"astral"}   (order: control < U+FB00 < U+1F600)
+```
+
+**`canonical(refs)`** — a JSON array of `{"relation":…,"target":…}` objects (keys in that order),
+treated as a **SET**: ordered by `(relation, target)` and **de-duplicated** (a dependency declaration
+is a set, not a sequence):
+
+```
+[]                                              (empty refs)
 [{"relation":"depends-on","target":"[\"files\",\"etc\",\"mysql\",\"secrets.cnf\"]"}]
 ```
 
-(O formato do `target` em si — path do alvo como lista JSON canônica — é a decisão DUVIDAS #7.)
+(A `target` names the node it points at by that node's `path`, written as a canonical JSON list — the
+same form §2 defines, so a ref is compared and hashed by the identity of what it points to, never by a
+free-form string.)
 
-## 4. A linha por nó — largura fixa, 4 × 64 hex
-
-```
-linha(nó) = identity_key ‖ content_hash ‖ SHA256(canonical(labels)) ‖ SHA256(canonical(refs))
-```
-
-- `identity_key` e `content_hash` vêm **do protocolo** (ledvar-core): SHA-256 hex minúsculo das
-  formas canônicas de `path` e `content`.
-- Os quatro campos são SHA-256 em hex minúsculo = **exatamente 64 chars cada** → a linha tem
-  256 chars e **não existem fronteiras para confundir** (segurança por construção: valor hostil
-  em label/ref é digerido ANTES de entrar na concatenação; a camada externa só vê `[0-9a-f]`).
-- Diagnóstico de graça: comparando as fatias fixas de duas linhas você sabe QUAL campo mudou
-  (path/content/labels/refs) sem parsear nada.
-
-## 5. Os hashes do conjunto
-
-Nós ordenados por `identity_key` **ascendente** (ordem de bytes dos hex, que em hex minúsculo é
-a ordem de string). Concatenação dos chars hex como bytes UTF-8, sem separadores. SHA-256, hex
-minúsculo.
+## 4. The per-node line — fixed width, 4 × 64 hex
 
 ```
-snapshot_hash = SHA256( concat_por_nó( identity_key ‖ content_hash ) )
-record_hash   = SHA256( concat_por_nó( linha(nó) ) )
+line(node) = identity_key ‖ content_hash ‖ SHA256(canonical(labels)) ‖ SHA256(canonical(refs))
 ```
 
-**Pré-condição (SPEC §9):** o snapshot deve ser bem-formado — valide com a lib do protocolo
-antes; input ill-formed é ERRO, nunca um hash.
+- `identity_key` and `content_hash` come **from the protocol** (ledvar-core): lowercase-hex SHA-256 of
+  the canonical forms of `path` and `content`.
+- All four fields are SHA-256 in lowercase hex = **exactly 64 chars each** → the line is 256 chars and
+  **there are no boundaries to confuse** (safety by construction: a hostile value in a label or ref is
+  digested BEFORE it enters the concatenation; the outer layer only ever sees `[0-9a-f]`).
+- Diagnosis for free: comparing the fixed slices of two lines tells you WHICH field changed
+  (path/content/labels/refs) without parsing anything.
 
-## 6. Casos-fronteira (congelados)
+## 5. The set-level hashes
 
-| Caso | Valor |
+Nodes ordered by `identity_key` **ascending** (byte order of the hex, which in lowercase hex is string
+order). The hex chars are concatenated as UTF-8 bytes, with no separators. SHA-256, lowercase hex.
+
+```
+snapshot_hash = SHA256( concat_per_node( identity_key ‖ content_hash ) )
+record_hash   = SHA256( concat_per_node( line(node) ) )
+```
+
+**Precondition (SPEC §9):** the snapshot must be well-formed — validate it with the protocol library
+first; ill-formed input is an ERROR, never a hash.
+
+## 6. Edge cases (frozen)
+
+| Case | Value |
 |---|---|
-| `tree` vazio (ambos os hashes) | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
-| `SHA256("{}")` (labels vazio) | `44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a` |
-| `SHA256("[]")` (refs vazio) | `4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945` |
+| empty `tree` (both hashes) | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| `SHA256("{}")` (empty labels) | `44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a` |
+| `SHA256("[]")` (empty refs) | `4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945` |
 
-## 7. Vetor trabalhado (golden)
+## 7. Worked vector (golden)
 
-Snapshot com 2 nós, `tree` propositalmente fora de ordem:
+A snapshot with 2 nodes, `tree` deliberately out of order:
 
 ```json
 { "protocol_version": "0.1.0", "origin_id": "srv-web-01", "provider_name": "files",
@@ -105,11 +105,11 @@ Snapshot com 2 nós, `tree` propositalmente fora de ordem:
                   "target": "[\"files\",\"etc\",\"mysql\",\"secrets.cnf\"]" } ] },
     { "path": ["files","etc","mysql","secrets.cnf"],
       "content": { "mode": ["0600"], "owner": ["root"], "type": ["file"] },
-      "labels": { "description": "credenciais do backup" } }
+      "labels": { "description": "backup credentials" } }
   ] }
 ```
 
-Intermediários:
+Intermediates:
 
 ```
 backup.sh   : I₁ = 49f3844ff642157f02154bd812f06ae09404b259f0ba4c24d8bc21510360ef90
@@ -118,36 +118,40 @@ backup.sh   : I₁ = 49f3844ff642157f02154bd812f06ae09404b259f0ba4c24d8bc2151036
               R₁ = 61dbaeb188d381ddc0659aeb5fc32f53ef8b816b4a23d8172deb68327a0db88a
 secrets.cnf : I₂ = 2a2ed9213d370d36db7daf2bcb57b030132534769da2071d335ee4dfb0e903b9
               C₂ = 9c886631cc1c978cad6b0528c18e63be3298c4188f74afd329568c5c88ee77be
-              L₂ = b6f9fe48d3a52b14e95f81dd36bac32ec331f575848454debeb0c31e55eb773a
+              L₂ = 6678e8ec8c574f3c81ddfc29a5727670b6fdf415a5fc81505c0ec3557a217d24
               R₂ = 4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945   (refs [])
 
-ordenação: I₂ < I₁  →  concat(linha₂, linha₁)
+ordering: I₂ < I₁  →  concat(line₂, line₁)
 
 snapshot_hash = a522575a22ba6b65c7980d86421eff1993d5b9087c6697abdb7b13bf61cc2592
-record_hash   = c5509ddba92101faa17cf603b5df79ed4f26da4bd99d9e31ef7cc47b67c6b2d5
+record_hash   = 4f880db4e55411292e557316ac78df5d774ba4517622da3f326eb9a1d2588ca6
 ```
 
-Propriedade que o vetor demonstra: editar só o label `description` (ou religar o ref) muda o
-`record_hash` (linha nova na história) e **não** muda o `snapshot_hash` (não é drift).
+The property this vector demonstrates: editing only the `description` label (or re-pointing the ref)
+changes the `record_hash` (a new row in the history) and does **not** change the `snapshot_hash` (it is
+not drift).
 
-## 8. Conformidade
+## 8. Conformance
 
-Uma implementação desta convenção (em qualquer linguagem) DEVE:
+An implementation of this convention (in any language) MUST:
 
-1. ser conforme ao **protocolo** primeiro (vetores do repo `ledvar`: hashes golden reproduzidos
-   + todos os `reject-*` recusados);
-2. reproduzir **todos** os vetores de `tests/golden.rs` deste repo —
-   incluindo o vetor trabalhado, o tree vazio, o nó mínimo e a forma canônica astral dos labels;
-3. recusar (erro, nunca hash) snapshots ill-formed.
+1. conform to the **protocol** first (vectors from the `ledvar` repo: golden hashes reproduced, and
+   every `reject-*` refused);
+2. reproduce **all** the vectors in this repo's `tests/golden.rs` — including the worked vector, the
+   empty tree, the minimal node, the astral canonical form of labels, and the metadata-independence
+   vector (varying `timestamp`, `origin_id`, `provider_name`, `parent_origin_id`, `fingerprint` and the
+   snapshot's `labels` must move neither hash);
+3. refuse (an error, never a hash) ill-formed snapshots.
 
-## 9. Longevidade
+## 9. Longevity
 
-- SHA-256 em tudo, coerente com o protocolo (que fixa SHA-256 nos hashes por nó — o teto de
-  segurança é dele; usar digest maior só aqui não elevaria nada).
-- As regras da §2 são independentes de versão do Unicode (code points são congelados por
-  garantia formal do consórcio; nenhuma operação sensível a tabela — normalização, collation,
-  case folding — participa).
-- O protocolo é ESTÁVEL em 0.1.x (DRAFT/beta), NÃO "frozen": um MINOR em 0.x pode mover a forma
-  canônica (SPEC §10) — e então os hashes do ecossistema mudam junto. Dentro de um MINOR são fixos.
-- Se o protocolo trocar de hash (um MINOR em 0.x, ou um MAJOR depois), esta convenção migra junto — outra
-  universo de hashes, timelines recomeçam por baseline, como a SPEC §10 já prevê.
+- SHA-256 throughout, consistent with the protocol (which fixes SHA-256 for the per-node hashes — the
+  security ceiling is its; using a larger digest only here would raise nothing).
+- The §2 rules are independent of the Unicode version (code points are frozen by the consortium's
+  formal guarantee; no table-sensitive operation — normalization, collation, case folding —
+  participates).
+- The protocol is STABLE at 0.1.x (DRAFT/beta), NOT "frozen": a MINOR within 0.x may move the canonical
+  form (SPEC §10) — and then the ecosystem hashes move with it. Within one MINOR they are fixed.
+- If the protocol changes its hash (a MINOR within 0.x, or a MAJOR later), this convention migrates
+  with it — a different hash universe, timelines restarting from a baseline, exactly as SPEC §10
+  already anticipates.

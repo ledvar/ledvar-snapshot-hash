@@ -4,6 +4,65 @@ All notable changes to `ledvar-snapshot-hash` are documented here. The format fo
 [Keep a Changelog](https://keepachangelog.com/). This project uses pre-1.0 SemVer (`0.y.z`): the
 **minor** bumps for features or breaking changes, the **patch** for fixes.
 
+## [0.1.1] — unreleased
+<!-- Set the release date here on the day it is published. -->
+
+- A vector for **"no Unicode normalization"** (§2). The astral vector already caught *compatibility*
+  normalization — NFKC would fold the `ﬀ` ligature — but nothing caught *canonical* normalization,
+  which is the one a foreign implementation applies by accident: many stacks NFC-normalize strings on
+  their way in or out of storage. Such an implementation agreed with us on the ligature and still
+  produced the wrong hash for any accented text. The vector is precomposed `é` against `e` + combining
+  acute: same word to a reader, different bytes to the machine, and they must hash differently.
+- A vector for the **fixed-width line** (§4). The document claims a change stays inside its own 64-char
+  slice — which is what makes "compare the slices to see which field moved" work — and that a value of
+  any size or shape is digested before it is concatenated. Both were prose. The test now pins that a
+  label edit moves the third slice and only the third, that a 10 kB or structurally hostile value still
+  yields a 256-char line, and that the same string carried as a label and as a ref stays two different
+  facts.
+
+- **Removed the references a reader cannot follow.** The crate docs and `HASHES.md` cited internal
+  decision records that are not published — three of them on the docs.rs front page. A published
+  artifact should cite nothing its reader cannot open, so the reasoning each one carried is now stated
+  inline, and the one that only pointed (the `target` format) states the rule itself. `SPEC.md` is
+  public, so those references became links.
+
+### Changed
+- **Node ordering is now a total order.** Sorting by `identity_key` alone was already deterministic in
+  practice — `validate` refuses duplicate paths, so no two nodes can share one — but that left the
+  determinism of a published hash contract depending on an invariant enforced in another crate.
+  Comparing the whole line removes the dependency. **No hash changed**: the golden vectors are
+  identical, because the orders coincide whenever identity_keys are unique.
+- **`HASHES.md` is now in English, and so are the golden vectors.** It is the normative recipe — it
+  says any implementation, in any language, must reproduce the vectors byte for byte — yet it was
+  written in Portuguese while every document that points at it (README, CONTRIBUTING, SECURITY, the
+  crate docs) is in English. It ships inside the published crate, so an implementer outside Portuguese
+  could not read the very thing they were told to conform to. The Portuguese text moves to
+  `HASHES-ptbr.md`, the unpublished review mirror.
+- **The worked vector's label changed** from `"credenciais do backup"` to `"backup credentials"`, and
+  the astral-ordering example's key from `"controle"` to `"control"`. Because a label participates in
+  `record_hash`, this moves two published values:
+
+  | | before | after |
+  |---|---|---|
+  | `L₂` | `b6f9fe48…773a` | `6678e8ec…7d24` |
+  | `record_hash` | `c5509ddb…b2d5` | `4f880db4…8ca6` |
+
+  `snapshot_hash` is **unchanged** (`a522575a…2592`) — labels are not content, which is exactly the
+  separation the vector exists to demonstrate. **The recipe itself did not change**: same algorithm,
+  same rules, same canonical forms. Only the example's input changed, so its output did too.
+
+### Added
+- A test pinning that **snapshot metadata reaches neither hash**. The crate documented it, but nothing
+  verified it — those fields existed only as fixture values, never varied. It is the invariant the
+  storage model rests on: `record_hash` is the write-on-change dedup key, so if `timestamp`
+  participated, every collection cycle would produce a "new" record and the ledger would grow forever
+  while nothing changed — a failure that looks exactly like normal operation.
+- Its complements, so the test above cannot be satisfied by a hash that ignores everything: a content
+  change, and a node appearing or disappearing, must move both hashes.
+- A test pinning the two digests `HASHES.md` §6 declares frozen (`SHA256("{}")` and `SHA256("[]")`).
+  The canonical *forms* were pinned; their digests — the values another implementation actually
+  compares against — were not.
+
 ## [0.1.0] — 2026-08-22
 
 First release: the Ledvar ecosystem's set-level snapshot hashing.
