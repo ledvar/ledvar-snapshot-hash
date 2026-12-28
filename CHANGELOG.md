@@ -7,6 +7,11 @@ All notable changes to `ledvar-snapshot-hash` are documented here. The format fo
 ## [0.1.1] — unreleased
 <!-- Set the release date here on the day it is published. -->
 
+- CI — a `registry-only` job refuses a change in which any dependency comes from somewhere other
+  than crates.io: a sibling directory, a git URL or a `[patch]`. It asks Cargo where each dependency
+  is actually resolved from, so `Cargo.toml` and `Cargo.lock` are both covered. `main` is reached only
+  through a pull request, so nothing that builds only on one machine can land there.
+
 - A vector for **"no Unicode normalization"** (§2). The astral vector already caught *compatibility*
   normalization — NFKC would fold the `ﬀ` ligature — but nothing caught *canonical* normalization,
   which is the one a foreign implementation applies by accident: many stacks NFC-normalize strings on
