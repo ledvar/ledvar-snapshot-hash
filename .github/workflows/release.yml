@@ -1,0 +1,141 @@
+# Release page for a library crate. Triggered by pushing a tag `v*`.
+#
+# A library has nothing to download: it is installed from crates.io, which is where it is published by
+# hand, from `main`, BEFORE the tag is pushed. What this workflow produces is the release PAGE — the
+# notes for the version, taken from CHANGELOG.md — so that a version never exists as a bare tag just
+# because somebody forgot to write the page. It refuses to draft anything unless the release was done
+# in the right order:
+#
+#   1. the tagged commit is on the default branch (reached only by pull request);
+#   2. the full CI gate passes on it — the same `ci.yml`, reused;
+#   3. the tag is the version in Cargo.toml;
+#   4. CHANGELOG.md has a section for that version, and the section is dated;
+#   5. that version is already on crates.io.
+#
+# The page is created as a DRAFT: the maintainer reads it and publishes it. No binary, no SBOM — an
+# SBOM states what is inside a binary, and a library's dependency versions are chosen by whoever
+# builds with it, not by this repository.
+#
+# A pre-release tag (it has a hyphen, e.g. v0.2.0-test1) rehearses the workflow: it is held to the
+# version before the hyphen, marked as a pre-release, and the crates.io check is skipped.
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write # create the draft release
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # A release is cut only from code that reached the default branch — which is reached only by pull
+  # request. A tag trigger does not look at branches: without this, a `v*` tag on any commit at all,
+  # a work branch included, would draft a release from code nobody reviewed. The mistake this is for
+  # is the honest one — tagging while still sitting on a topic branch.
+  on-default-branch:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # ancestry needs history, not just the tagged commit
+          persist-credentials: false
+      - name: The tagged commit belongs to the default branch
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          git fetch --quiet origin "+refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}"
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" "origin/${DEFAULT_BRANCH}"; then
+            echo "::error::tag $TAG points at $GITHUB_SHA, which is not on ${DEFAULT_BRANCH}. Releases are cut only from ${DEFAULT_BRANCH}: delete the tag and create it on a commit that got there by pull request."
+            exit 1
+          fi
+          echo "tag $TAG is on ${DEFAULT_BRANCH}"
+
+  ci:
+    needs: on-default-branch
+    uses: ./.github/workflows/ci.yml
+
+  page:
+    needs: ci
+    runs-on: ubuntu-24.04
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Write the notes from CHANGELOG.md, refusing a release done out of order
+        run: |
+          set -euo pipefail
+          # Name and version come from the manifest — the one place they are written.
+          META="$(cargo metadata --format-version 1 --no-deps --locked)"
+          CRATE="$(jq -r '.packages[0].name' <<<"$META")"
+          VERSION="$(jq -r '.packages[0].version' <<<"$META")"
+
+          BASE="${TAG#v}"; BASE="${BASE%%-*}" # v0.2.0-test1 -> 0.2.0
+          if [ "$BASE" != "$VERSION" ]; then
+            echo "::error::tag $TAG does not match Cargo.toml, which says $VERSION. Tag the version the manifest declares."
+            exit 1
+          fi
+
+          # The section for this version: from its heading to the next version heading.
+          HEADING="$(grep -m1 -F "## [$VERSION]" CHANGELOG.md || true)"
+          if [ -z "$HEADING" ]; then
+            echo "::error::CHANGELOG.md has no section for $VERSION."
+            exit 1
+          fi
+          if ! grep -Eq '[0-9]{4}-[0-9]{2}-[0-9]{2}' <<<"$HEADING"; then
+            echo "::error::the CHANGELOG.md section for $VERSION is not dated ('$HEADING'). Set the release date before tagging."
+            exit 1
+          fi
+          awk -v start="## [$VERSION]" '
+            index($0, start) == 1 { inside = 1; next }
+            inside && /^## \[/   { exit }
+            inside               { print }
+          ' CHANGELOG.md | sed '/^<!--.*-->$/d' > section.md
+          if ! grep -q '[^[:space:]]' section.md; then
+            echo "::error::the CHANGELOG.md section for $VERSION is empty."
+            exit 1
+          fi
+
+          # Published first, tagged second: a release page for a version nobody can install is a lie.
+          case "$TAG" in
+            *-*) echo "pre-release tag: crates.io check skipped" ;;
+            *)
+              CODE="$(curl -sS --retry 5 --retry-all-errors -o /dev/null -w '%{http_code}' -A "$CRATE-release-workflow" \
+                "https://crates.io/api/v1/crates/$CRATE/$VERSION")"
+              if [ "$CODE" != "200" ]; then
+                echo "::error::$CRATE $VERSION is not on crates.io (HTTP $CODE). Publish from the default branch first, then tag."
+                exit 1
+              fi
+              ;;
+          esac
+
+          MINOR="${VERSION%.*}" # 0.2.0 -> 0.2
+          {
+            cat section.md
+            printf '\n## Install\n\n```toml\n%s = "%s"\n```\n\n' "$CRATE" "$MINOR"
+            printf '[crates.io](https://crates.io/crates/%s/%s) · [docs.rs](https://docs.rs/%s/%s) · [CHANGELOG](https://github.com/%s/blob/%s/CHANGELOG.md)\n' \
+              "$CRATE" "$VERSION" "$CRATE" "$VERSION" "$GITHUB_REPOSITORY" "$TAG"
+          } > notes.md
+          cat notes.md
+
+      - name: Create the draft release page (idempotent)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          PRERELEASE=""
+          case "$TAG" in *-*) PRERELEASE="--prerelease" ;; esac
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release edit "$TAG" --repo "$REPO" --notes-file notes.md
+          else
+            gh release create "$TAG" --repo "$REPO" --title "$TAG" --draft --verify-tag $PRERELEASE --notes-file notes.md
+          fi
