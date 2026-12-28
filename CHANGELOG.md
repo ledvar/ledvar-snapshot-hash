@@ -26,6 +26,18 @@ All notable changes to `ledvar-snapshot-hash` are documented here. The format fo
   inline, and the one that only pointed (the `target` format) states the rule itself. `SPEC.md` is
   public, so those references became links.
 
+- **§2's escaping rule is now stated in full, and every clause of it is pinned.** The section says it
+  is "identical to the protocol's `SPEC.md` §6.1", but the restatement dropped the part §6.1 spells
+  out: the five controls with a two-character form (`\b` `\t` `\n` `\f` `\r`) take it, and only the
+  rest take `\u00xx`. A reimplementation reading only this document would emit `\u0009` for a tab and
+  produce a different `record_hash` for any label or ref holding one — which is not exotic text. The
+  document now also says what is *not* escaped and is often escaped by accident: `/` and U+007F.
+  The recipe was right in the code and incomplete on the page.
+- The escaping vectors could not fail. The only control in them was U+0001, whose escape is `\u0001` —
+  all digits — so nothing distinguished `\u001a` from `\u001A`, and no vector touched the
+  two-character forms at all. The new test covers all five short forms, the lowercase hex letter, both
+  ends of the escaped range, keys as well as values, `/`, U+007F and U+0020.
+
 ### Changed
 - **Node ordering is now a total order.** Sorting by `identity_key` alone was already deterministic in
   practice — `validate` refuses duplicate paths, so no two nodes can share one — but that left the

@@ -28,8 +28,10 @@ Every canonical form below uses **the same rules** as the protocol's canonical f
 
 - **UTF-8** bytes;
 - ordering by **code point** (= UTF-8 byte order; **not** UTF-16);
-- **minimal** RFC 8259 escaping: only `"`, `\` and the controls U+0000..U+001F; `\uXXXX` with
-  **lowercase** hex; everything else (accents, astral planes, PUA) passes through **verbatim**;
+- **minimal** RFC 8259 escaping: only `"`, `\` and the controls U+0000..U+001F are escaped — the five
+  with a two-character form take it (`\b` `\t` `\n` `\f` `\r`), and every other control takes
+  `\u00xx` with **lowercase** hex digits (`\u001f`, never `\u001F`). Everything else — accents,
+  astral planes, PUA, `/`, and U+007F (DEL) — passes through **verbatim**;
 - **NO Unicode normalization** (no NFC/NFD/NFKC/NFKD) — the string goes in byte for byte as observed;
 - no whitespace.
 

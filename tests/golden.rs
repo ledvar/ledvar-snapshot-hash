@@ -462,3 +462,67 @@ fn with_labels_and_refs(labels: BTreeMap<String, String>, refs: Vec<Ref>) -> Sna
     n.refs = refs;
     snap(vec![n])
 }
+
+/// §2's escaping rule, at every point where two implementations silently disagree.
+///
+/// The rule is the protocol's own (`SPEC.md` §6.1), and every clause of it decides bytes that go
+/// into a hash — so a reimplementation that reads it slightly differently produces a different
+/// `record_hash` for perfectly ordinary text. What existed pinned only U+0001, whose escape is
+/// `\u0001`: all digits. It could not tell `\u001a` from `\u001A`, and it never touched the five
+/// controls that take a two-character form — a label holding a tab or a newline is not exotic.
+#[test]
+fn every_clause_of_the_escaping_rule_is_pinned() {
+    let one = |k: &str, v: &str| {
+        let mut m = BTreeMap::new();
+        m.insert(k.to_string(), v.to_string());
+        canonical_labels(&m)
+    };
+
+    // The five controls that have a two-character form take it — never \u0008 and friends.
+    for (input, want) in [
+        ("a\u{8}b", r#"{"k":"a\bb"}"#),
+        ("a\u{9}b", r#"{"k":"a\tb"}"#),
+        ("a\u{a}b", r#"{"k":"a\nb"}"#),
+        ("a\u{c}b", r#"{"k":"a\fb"}"#),
+        ("a\u{d}b", r#"{"k":"a\rb"}"#),
+    ] {
+        assert_eq!(one("k", input), want, "two-character form");
+    }
+
+    // Every other control takes \u00xx with LOWERCASE hex. U+001A is the case that matters: its
+    // escape carries a hex letter, so it is the only shape that can fail if an encoder upper-cases.
+    assert_eq!(
+        one("k", "a\u{1a}b"),
+        r#"{"k":"a\u001ab"}"#,
+        "lowercase hex letter"
+    );
+    assert_eq!(
+        one("k", "a\u{1f}b"),
+        r#"{"k":"a\u001fb"}"#,
+        "the top of the escaped range"
+    );
+    assert_eq!(
+        one("k", "a\u{1}b"),
+        r#"{"k":"a\u0001b"}"#,
+        "the digits-only shape"
+    );
+    // And it applies to keys, not only to values.
+    assert_eq!(
+        one("k\u{1a}", "v"),
+        r#"{"k\u001a":"v"}"#,
+        "keys escape the same way"
+    );
+
+    // The only two non-controls escaped.
+    assert_eq!(one("k", "a\"b\\c"), r#"{"k":"a\"b\\c"}"#);
+
+    // The two an encoder most often escapes without being asked: neither is here.
+    assert_eq!(one("k", "a/b"), r#"{"k":"a/b"}"#, "`/` is never escaped");
+    // Written with an escape, not a literal byte, so the source file carries no control character.
+    let del = "{\"k\":\"a\u{7f}b\"}";
+    assert_eq!(one("k", "a\u{7f}b"), del, "U+007F is above the escaped range");
+
+    // Verbatim, at the boundary just past the escaped range.
+    assert_eq!(one("k", "a\u{20}b"), r#"{"k":"a b"}"#, "U+0020 is not a control");
+    assert_eq!(one("k", "caf\u{e9}"), "{\"k\":\"caf\u{e9}\"}");
+}
