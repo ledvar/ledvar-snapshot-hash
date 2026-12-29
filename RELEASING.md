@@ -10,7 +10,9 @@ and no SBOM; what it has on GitHub is a signed tag and a release page with the n
 
 1. Work on a topic branch cut from `main`. Nothing lands on `main` directly.
 2. `CHANGELOG.md` has a section for the version, the section carries the **release date**, and every
-   entry in it sits under a heading (`### Added`, `### Changed`, `### Fixed`...).
+   entry in it sits under a heading (`### Added`, `### Changed`, `### Fixed`...). Within a heading,
+   what matters most to a user of the crate comes first; housekeeping (CI, lockfile) comes last. The
+   section becomes the release page as it is, so read it as that page.
 3. `version` in `Cargo.toml` is that version. Before 1.0, a breaking change or a new feature bumps
    the **minor**; a fix bumps the **patch**.
 4. No dependency comes from a sibling directory, a git URL or a `[patch]`. Every Ledvar crate this
@@ -29,7 +31,9 @@ and no SBOM; what it has on GitHub is a signed tag and a release page with the n
    git switch main && git pull --ff-only
    cargo publish --locked
    ```
-   A published version cannot be replaced, only yanked.
+   A published version cannot be replaced, only yanked. If the command ends in a network error after
+   `Uploading`, do not run it again: check crates.io first — the upload may have arrived and only the
+   answer been lost.
 8. Tag **the commit that was published**, signed, and push the tag:
    ```bash
    git tag -s vX.Y.Z -m "ledvar-snapshot-hash X.Y.Z"
