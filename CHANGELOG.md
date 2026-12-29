@@ -7,15 +7,6 @@ All notable changes to `ledvar-snapshot-hash` are documented here. The format fo
 ## [0.1.1] — 2026-12-28
 
 ### Changed
-- `Cargo.lock` refreshed. It still pinned `serde` 1.0.229, a version since yanked from crates.io, and
-  `ledvar-core` 0.1.0; it now resolves `serde` 1.0.230 and `ledvar-core` 0.1.1. The lockfile only
-  drives this crate's own tests and CI — a dependent resolves its own — and every golden vector is
-  unchanged under the new versions.
-- **Node ordering is now a total order.** Sorting by `identity_key` alone was already deterministic in
-  practice — `validate` refuses duplicate paths, so no two nodes can share one — but that left the
-  determinism of a published hash contract depending on an invariant enforced in another crate.
-  Comparing the whole line removes the dependency. **No hash changed**: the golden vectors are
-  identical, because the orders coincide whenever identity_keys are unique.
 - **`HASHES.md` is now in English, and so are the golden vectors.** It is the normative recipe — it
   says any implementation, in any language, must reproduce the vectors byte for byte — yet it was
   written in Portuguese while every document that points at it (README, CONTRIBUTING, SECURITY, the
@@ -34,6 +25,15 @@ All notable changes to `ledvar-snapshot-hash` are documented here. The format fo
   `snapshot_hash` is **unchanged** (`a522575a…2592`) — labels are not content, which is exactly the
   separation the vector exists to demonstrate. **The recipe itself did not change**: same algorithm,
   same rules, same canonical forms. Only the example's input changed, so its output did too.
+- **Node ordering is now a total order.** Sorting by `identity_key` alone was already deterministic in
+  practice — `validate` refuses duplicate paths, so no two nodes can share one — but that left the
+  determinism of a published hash contract depending on an invariant enforced in another crate.
+  Comparing the whole line removes the dependency. **No hash changed**: the golden vectors are
+  identical, because the orders coincide whenever identity_keys are unique.
+- `Cargo.lock` refreshed. It still pinned `serde` 1.0.229, a version since yanked from crates.io, and
+  `ledvar-core` 0.1.0; it now resolves `serde` 1.0.230 and `ledvar-core` 0.1.1. The lockfile only
+  drives this crate's own tests and CI — a dependent resolves its own — and every golden vector is
+  unchanged under the new versions.
 
 ### Fixed
 - **Removed the references a reader cannot follow.** The crate docs and `HASHES.md` cited internal
@@ -54,15 +54,6 @@ All notable changes to `ledvar-snapshot-hash` are documented here. The format fo
   ends of the escaped range, keys as well as values, `/`, U+007F and U+0020.
 
 ### Added
-- **A release page for every version, and a release that cannot be done out of order.** A `release`
-  workflow runs on a `v*` tag and drafts the GitHub release page from this file. It refuses unless
-  the tagged commit is on `main`, the tag is the version in `Cargo.toml`, the changelog section
-  exists, is dated and has every entry under a heading, and the version is already on crates.io. The steps are written in
-  `RELEASING.md`.
-- CI — a `registry-only` job refuses a change in which any dependency comes from somewhere other
-  than crates.io: a sibling directory, a git URL or a `[patch]`. It asks Cargo where each dependency
-  is actually resolved from, so `Cargo.toml` and `Cargo.lock` are both covered. `main` is reached only
-  through a pull request, so nothing that builds only on one machine can land there.
 - A vector for **"no Unicode normalization"** (§2). The astral vector already caught *compatibility*
   normalization — NFKC would fold the `ﬀ` ligature — but nothing caught *canonical* normalization,
   which is the one a foreign implementation applies by accident: many stacks NFC-normalize strings on
@@ -85,6 +76,15 @@ All notable changes to `ledvar-snapshot-hash` are documented here. The format fo
 - A test pinning the two digests `HASHES.md` §6 declares frozen (`SHA256("{}")` and `SHA256("[]")`).
   The canonical *forms* were pinned; their digests — the values another implementation actually
   compares against — were not.
+- CI — a `registry-only` job refuses a change in which any dependency comes from somewhere other
+  than crates.io: a sibling directory, a git URL or a `[patch]`. It asks Cargo where each dependency
+  is actually resolved from, so `Cargo.toml` and `Cargo.lock` are both covered. `main` is reached only
+  through a pull request, so nothing that builds only on one machine can land there.
+- **A release page for every version, and a release that cannot be done out of order.** A `release`
+  workflow runs on a `v*` tag and drafts the GitHub release page from this file. It refuses unless
+  the tagged commit is on `main`, the tag is the version in `Cargo.toml`, the changelog section
+  exists, is dated and has every entry under a heading, and the version is already on crates.io. The steps are written in
+  `RELEASING.md`.
 
 ## [0.1.0] — 2026-08-22
 
