@@ -45,10 +45,11 @@ jobs:
           MSRV=$(grep -m1 '^rust-version' Cargo.toml | cut -d'"' -f2)
           echo "Declared MSRV: $MSRV"
           rustup toolchain install "$MSRV" --profile minimal && rustup default "$MSRV"
-      - name: Check
-        # `--all-targets` so the tests must compile too: a contributor on the MSRV has to be able to
-        # work on the crate, not just depend on it.
-        run: cargo check --locked --all-targets
+      - name: Test
+        # The whole suite, not only a build: compiling on the MSRV shows the crate builds there, and
+        # running the tests shows it behaves there. `cargo test` also builds every target a
+        # contributor on the MSRV needs, and runs the doc examples.
+        run: cargo test --locked
 
   # What reaches `main` depends on published crates and on nothing else. A dependency taken from a
   # sibling directory, a git URL or a `[patch]` builds on the machine that has it and nowhere else —
