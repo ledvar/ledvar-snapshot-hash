@@ -1,6 +1,6 @@
 [package]
 name = "ledvar-snapshot-hash"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 rust-version = "1.96"
 description = "Ecosystem-level snapshot hashing over the Ledvar protocol: record_hash (dedup key and fingerprint seal) and snapshot_hash (drift). Not part of the protocol."
