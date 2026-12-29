@@ -1,13 +1,13 @@
 //! `ledvar-snapshot-hash` — the **ecosystem** set-level hash conventions over the frozen
-//! Ledvar protocol. **Not part of the protocol** (DUVIDAS #1): another ecosystem on the same
-//! protocol may not have these concepts at all and stays conformant.
+//! Ledvar protocol. **Not part of the protocol**: another ecosystem on the same protocol may not have
+//! these concepts at all and stays conformant.
 //!
-//! Two hashes, two questions (DUVIDAS #6):
+//! Two hashes, two questions:
 //! - [`snapshot_hash`] covers only each node's `content` → *"did the machine change?"*
 //!   (the drift timeline).
 //! - [`record_hash`] covers the full fact — identity + content + labels + refs →
-//!   *"did the record change?"* (the dedup key and the collector's seal, carried in the
-//!   snapshot's `fingerprint` field — DUVIDAS #4).
+//!   *"did the record change?"* (the dedup key, and the collector's seal — it is what a collector
+//!   writes into the snapshot's `fingerprint` for a gateway to recompute and check).
 //!
 //! The normative recipe, with golden vectors, lives in `HASHES.md` at the crate root.
 //! The per-node line is fixed-width — four 64-hex SHA-256 digests concatenated — so field
@@ -92,15 +92,61 @@ fn sorted_node_lines(snapshot: &Snapshot) -> Result<Vec<[String; 4]>, Error> {
             sha256_hex(&canonical_refs(&node.refs)),
         ]);
     }
-    lines.sort_unstable_by(|a, b| a[0].cmp(&b[0]));
+    // A TOTAL order, not just by `identity_key`. Ordering by the first field alone is already
+    // deterministic in practice — `validate` refuses duplicate paths, so no two nodes can share an
+    // identity_key — but that makes the determinism of a *published hash contract* depend on an
+    // invariant enforced in another crate. Comparing the whole line removes the dependency: the
+    // result is identical whenever identity_keys are unique (the golden vectors prove it), and it
+    // stays deterministic even if they somehow were not.
+    lines.sort_unstable();
     Ok(lines)
 }
 
 /// `snapshot_hash` — the identity of the **machine state**: SHA-256 over
-/// `identity_key ‖ content_hash` of every node, nodes sorted by `identity_key` (DUVIDAS #1).
+/// `identity_key ‖ content_hash` of every node, nodes sorted by `identity_key`.
 /// Labels and refs do NOT participate: a change to them is never drift.
 ///
 /// Validates the snapshot first (SPEC §9: never hash ill-formed input).
+///
+/// # Example
+///
+/// Annotating a node changes the *record* but not the *machine*, so only `record_hash` moves. That
+/// separation is the whole reason there are two hashes.
+///
+/// ```
+/// use ledvar_core::{Node, Snapshot};
+/// use std::collections::{BTreeMap, BTreeSet};
+///
+/// let mut content = BTreeMap::new();
+/// content.insert("mode".to_string(), BTreeSet::from(["0600".to_string()]));
+/// let mut snapshot = Snapshot {
+///     protocol_version: "0.1.0".into(),
+///     origin_id: "srv-web-01".into(),
+///     provider_name: "files".into(),
+///     timestamp: 1_783_209_600,
+///     fingerprint: None,
+///     parent_origin_id: None,
+///     labels: BTreeMap::new(),
+///     tree: vec![Node {
+///         path: vec!["files".into(), "etc".into(), "secrets.cnf".into()],
+///         content,
+///         labels: BTreeMap::new(),
+///         refs: Vec::new(),
+///     }],
+/// };
+/// let (drift, record) = (
+///     ledvar_snapshot_hash::snapshot_hash(&snapshot)?,
+///     ledvar_snapshot_hash::record_hash(&snapshot)?,
+/// );
+///
+/// snapshot.tree[0]
+///     .labels
+///     .insert("owner-team".to_string(), "platform".to_string());
+///
+/// assert_eq!(ledvar_snapshot_hash::snapshot_hash(&snapshot)?, drift, "not drift");
+/// assert_ne!(ledvar_snapshot_hash::record_hash(&snapshot)?, record, "a new record");
+/// # Ok::<(), ledvar_core::Error>(())
+/// ```
 pub fn snapshot_hash(snapshot: &Snapshot) -> Result<String, Error> {
     validate(snapshot)?;
     let mut h = Sha256::new();
@@ -113,12 +159,51 @@ pub fn snapshot_hash(snapshot: &Snapshot) -> Result<String, Error> {
 
 /// `record_hash` — the identity of the **full stored fact**: SHA-256 over the fixed-width
 /// per-node line `identity_key ‖ content_hash ‖ SHA256(canonical_labels) ‖
-/// SHA256(canonical_refs)` (4 × 64 hex), nodes sorted by `identity_key` (DUVIDAS #6). This is
+/// SHA256(canonical_refs)` (4 × 64 hex), nodes sorted by `identity_key`. This is
 /// the dedup key and the value a collector writes into the snapshot's `fingerprint` before
-/// serialising (DUVIDAS #4). Snapshot metadata (timestamp etc.) never participates — otherwise
+/// serialising. Snapshot metadata (timestamp etc.) never participates — otherwise
 /// every collection would defeat write-on-change dedup.
 ///
 /// Validates the snapshot first (SPEC §9: never hash ill-formed input).
+///
+/// # Example
+///
+/// A collector's use: hash the atoms, then stamp the result into `fingerprint` — the seal a gateway
+/// recomputes and checks. Stamping it afterwards is not circular, because the hash never covers
+/// `fingerprint` itself, which is why the second call below returns the same value.
+///
+/// ```
+/// use ledvar_core::{Node, Snapshot};
+/// use std::collections::{BTreeMap, BTreeSet};
+///
+/// let mut content = BTreeMap::new();
+/// content.insert("mode".to_string(), BTreeSet::from(["0600".to_string()]));
+/// let mut snapshot = Snapshot {
+///     protocol_version: "0.1.0".into(),
+///     origin_id: "srv-web-01".into(),
+///     provider_name: "files".into(),
+///     timestamp: 1_783_209_600,
+///     fingerprint: None,
+///     parent_origin_id: None,
+///     labels: BTreeMap::new(),
+///     tree: vec![Node {
+///         path: vec!["files".into(), "etc".into(), "secrets.cnf".into()],
+///         content,
+///         labels: BTreeMap::new(),
+///         refs: Vec::new(),
+///     }],
+/// };
+///
+/// let seal = ledvar_snapshot_hash::record_hash(&snapshot)?;
+/// snapshot.fingerprint = Some(seal.clone());
+/// assert_eq!(ledvar_snapshot_hash::record_hash(&snapshot)?, seal);
+///
+/// // Metadata stays outside the seal, so a later collection of the same state hashes identically —
+/// // which is what makes write-on-change dedup work.
+/// snapshot.timestamp = 1_800_000_000;
+/// assert_eq!(ledvar_snapshot_hash::record_hash(&snapshot)?, seal);
+/// # Ok::<(), ledvar_core::Error>(())
+/// ```
 pub fn record_hash(snapshot: &Snapshot) -> Result<String, Error> {
     validate(snapshot)?;
     let mut h = Sha256::new();

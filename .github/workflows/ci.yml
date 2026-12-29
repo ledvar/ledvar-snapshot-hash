@@ -4,10 +4,15 @@
 name: CI
 
 on:
-  # PR-gated: work lands on `develop` and reaches `main` through a pull request, which runs this gate
+  # PR-gated: work lands on a topic branch and reaches `main` through a pull request, which runs this gate
   # on the merge result. No push trigger, so the gate never runs twice for the same change.
   pull_request:
   workflow_call: # a future release/publish workflow can reuse this exact gate before it publishes on a tag.
+
+# The header above limits which third-party code runs with repo credentials; this limits what those
+# credentials can do. A gate only reads the tree — it never needs write access to anything.
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -22,9 +27,54 @@ jobs:
       - name: Format
         run: cargo fmt --check
       - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --locked --all-targets -- -D warnings
       - name: Test
-        run: cargo test
+        run: cargo test --locked
+
+  # `rust-version` in Cargo.toml is a promise to users: the crate builds on that compiler. Nothing
+  # verified it — the gate above runs `stable`, which satisfies the promise by coincidence for as long
+  # as stable happens to be that version, and stops verifying anything the moment it moves. The MSRV is
+  # read from Cargo.toml rather than repeated here, so bumping the declaration moves the gate with it
+  # and the two can never drift apart.
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the declared MSRV
+        run: |
+          MSRV=$(grep -m1 '^rust-version' Cargo.toml | cut -d'"' -f2)
+          echo "Declared MSRV: $MSRV"
+          rustup toolchain install "$MSRV" --profile minimal && rustup default "$MSRV"
+      - name: Check
+        # `--all-targets` so the tests must compile too: a contributor on the MSRV has to be able to
+        # work on the crate, not just depend on it.
+        run: cargo check --locked --all-targets
+
+  # What reaches `main` depends on published crates and on nothing else. A dependency taken from a
+  # sibling directory, a git URL or a `[patch]` builds on the machine that has it and nowhere else —
+  # and a crate cannot be published with one. Cargo is asked where every dependency actually comes
+  # from, so this catches all three forms, in `Cargo.toml` and in `Cargo.lock` alike.
+  registry-only:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Every dependency comes from crates.io
+        env:
+          REGISTRY: registry+https://github.com/rust-lang/crates.io-index
+        run: |
+          offenders=$(cargo metadata --format-version 1 --locked | jq -r --arg reg "$REGISTRY" '
+            .workspace_members as $members
+            | .packages[]
+            | select(.id as $id | $members | index($id) | not)
+            | select(.source != $reg)
+            | "\(.name) \(.version) <- \(.source // "a local path")"')
+          if [ -n "$offenders" ]; then
+            printf '%s\n' "$offenders" | sed 's/^/::error::not from crates.io: /'
+            exit 1
+          fi
+          echo "Every dependency comes from crates.io."
 
   audit:
     runs-on: ubuntu-latest
