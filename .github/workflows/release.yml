@@ -103,6 +103,13 @@ jobs:
             echo "::error::the CHANGELOG.md section for $VERSION is empty."
             exit 1
           fi
+          # Every entry sits under a heading (### Added, ### Fixed...). An entry above the first one
+          # reads as belonging to nothing, on the release page and in the changelog alike.
+          STRAY="$(awk '/^### /{ exit } /^[-*] /{ print; exit }' section.md)"
+          if [ -n "$STRAY" ]; then
+            echo "::error::the CHANGELOG.md section for $VERSION has an entry above its first heading: '${STRAY:0:80}'. Put it under a heading (### Added, ### Changed, ### Fixed...)."
+            exit 1
+          fi
 
           # Published first, tagged second: a release page for a version nobody can install is a lie.
           case "$TAG" in

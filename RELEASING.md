@@ -9,7 +9,8 @@ and no SBOM; what it has on GitHub is a signed tag and a release page with the n
 ## Before the pull request
 
 1. Work on a topic branch cut from `main`. Nothing lands on `main` directly.
-2. `CHANGELOG.md` has a section for the version, and the section carries the **release date**.
+2. `CHANGELOG.md` has a section for the version, the section carries the **release date**, and every
+   entry in it sits under a heading (`### Added`, `### Changed`, `### Fixed`...).
 3. `version` in `Cargo.toml` is that version. Before 1.0, a breaking change or a new feature bumps
    the **minor**; a fix bumps the **patch**.
 4. No dependency comes from a sibling directory, a git URL or a `[patch]`. Every Ledvar crate this
@@ -36,7 +37,8 @@ and no SBOM; what it has on GitHub is a signed tag and a release page with the n
    ```
 9. The `release` workflow runs on the tag and drafts the release page from `CHANGELOG.md`. It stops,
    naming the reason, if the tag is not on `main`, if the tag is not the version in `Cargo.toml`, if
-   the changelog section is missing or undated, or if the version is not on crates.io yet.
+   the changelog section is missing, undated or has an entry above its first heading, or if the
+   version is not on crates.io yet.
 10. Read the draft under **Releases** and publish it.
 
 ## After
